@@ -135,7 +135,7 @@ def wrap_model(
 
 def get_gsm_class(grad_sample_mode: str) -> Type[AbstractGradSampleModule]:
     """
-    Returns AbstractGradSampleModule subclass correspinding to the input mode.
+    Returns AbstractGradSampleModule subclass corresponding to the input mode.
     See README for detailed comparison between grad sample modes.
 
     :param grad_sample_mode:

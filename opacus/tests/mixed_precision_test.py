@@ -113,7 +113,7 @@ class MixedPrecisionTest(unittest.TestCase):
         wrap_model: bool = True,
     ):
         """
-        Integration test for training a model with mixed precison (FP32+FP16 or FP32+BF16).
+        Integration test for training a model with mixed precision (FP32+FP16 or FP32+BF16).
         It checks dtypes of various training artifacts.
         The expected behavior is that:
             - model parameters are in full precision FP32

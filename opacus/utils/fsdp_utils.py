@@ -48,7 +48,7 @@ def FSDP2Wrapper(model: nn.Module, **kwargs) -> nn.Module:
             if len(opacus_high_precision_layers) > 0 and isinstance(
                 module, opacus_high_precision_layers
             ):
-                # For certain layers, higher precision is needed to stablize the training of DP-SGD.
+                # For certain layers, higher precision is needed to stabilize the training of DP-SGD.
                 fully_shard(
                     module,
                     mp_policy=MixedPrecisionPolicy(

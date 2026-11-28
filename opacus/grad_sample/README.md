@@ -18,7 +18,7 @@ If you want to experiment with the new functionality, you have two options. Try
 ``GradSampleModuleExpandedWeights``(`grad_sample_mode="ew"`) for better performance and `grad_sample_mode=functorch` 
 if your model is not supported by ``GradSampleModule``. 
 
-Please switch back to ``GradSampleModule``(`grad_sample_mode="hooks"`) if you encounter strange errors or unexpexted behaviour.
+Please switch back to ``GradSampleModule``(`grad_sample_mode="hooks"`) if you encounter strange errors or unexpected behaviour.
 We'd also appreciate it if you report these to us
 
 ## Hooks-based approach

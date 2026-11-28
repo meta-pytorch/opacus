@@ -555,7 +555,7 @@ class BasePrivacyEngineTest(ABC):
             self.assertTrue(torch.allclose(p1, p2))
 
         privacy_engine = PrivacyEngine()
-        # but model parameters and optimzier parameters must be the same object,
+        # but model parameters and optimizer parameters must be the same object,
         # not just same values
         with self.assertRaises(ValueError):
             privacy_engine.make_private(
@@ -746,7 +746,7 @@ class BasePrivacyEngineTest(ABC):
         Since n=2, noise should be summed 4 times and divided by 2.
 
         In this example, torch.normal returns a constant value of 0.6.
-        So, the overal noise would be (0.6 + 0.6 + 0.6 + 0.6)/2 = 1.2
+        So, the overall noise would be (0.6 + 0.6 + 0.6 + 0.6)/2 = 1.2
         """
         noise = _generate_noise(
             std=2.0,
