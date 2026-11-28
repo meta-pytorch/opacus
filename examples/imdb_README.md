@@ -11,7 +11,7 @@ python imdb.py --device cuda:0 --disable-dp
 
 Default parameters are tweaked for optimal performance with DP
 
-# Expeted results
+# Expected results
 We use the same architecture and dataset as described in https://arxiv.org/pdf/1911.11607.pdf.
 
 Reference implementation for the paper (tensorflow privacy): https://github.com/tensorflow/privacy/blob/master/research/GDP_2019/imdb_tutorial.py

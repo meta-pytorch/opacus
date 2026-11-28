@@ -17,7 +17,7 @@
 usage()
 {
     echo "usage Example: bash make_small_imagenet_N_classes.sh -o Documents/imagenet_full_size -d Documents/imagenet_small_50_classes -n 50"
-    echo "usage: bash make_small_imagenet_N_classes.sh -o <path to the orignal ImageNet> -d <path of a new folder (will be created) where a sampled version of imagenet will be copied to> -n <Number of desired classes (in each train and val) that will be copied out of 1000 classes (maximum value is 1000)>"
+    echo "usage: bash make_small_imagenet_N_classes.sh -o <path to the original ImageNet> -d <path of a new folder (will be created) where a sampled version of imagenet will be copied to> -n <Number of desired classes (in each train and val) that will be copied out of 1000 classes (maximum value is 1000)>"
 }
 
 if [ "$1" == "" ]; then # If arguments are not specified

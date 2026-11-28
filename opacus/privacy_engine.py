@@ -479,7 +479,7 @@ class PrivacyEngine:
         *,
         module: nn.Module,
         optimizer: optim.Optimizer,
-        criterion=nn.CrossEntropyLoss(),  # Added deafult for backward compatibility
+        criterion=nn.CrossEntropyLoss(),  # Added default for backward compatibility
         data_loader: DataLoader,
         target_epsilon: float,
         target_delta: float,

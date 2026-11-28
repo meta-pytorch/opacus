@@ -311,7 +311,7 @@ for epoch in range(opt.epochs):
         # below, you actually have two backward passes happening under the hood
         # which opacus happens to treat as a recursive network
         # and therefore doesn't add extra noise for the fake samples
-        # noise for fake samples would be unnecesary to preserve privacy
+        # noise for fake samples would be unnecessary to preserve privacy
 
         errD = errD_real + errD_fake
         errD.backward()

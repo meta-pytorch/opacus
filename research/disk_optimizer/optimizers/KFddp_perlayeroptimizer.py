@@ -153,7 +153,7 @@ class KF_DistributedPerLayerOptimizer(KF_DPOptimizer):
         self, p: nn.Parameter, max_grad_norm: float, _: torch.Tensor
     ):
         _clip_and_accumulate_parameter(p, max_grad_norm)
-        # Equivalent ot _check_skip_next_step but without popping because it has to be done for every parameter p
+        # Equivalent to _check_skip_next_step but without popping because it has to be done for every parameter p
         if self._check_skip_next_step(pop_next=False):
             return
 
