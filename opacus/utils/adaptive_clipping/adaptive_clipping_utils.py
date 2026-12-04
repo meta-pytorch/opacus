@@ -214,15 +214,18 @@ class DPLossFastGradientAdaptiveClipping(DPLossFastGradientClipping):
         self.clipbound_learning_rate = clipbound_learning_rate
         self.initial_noise_multiplier = initial_noise_multiplier
 
-    def __call__(self, *args, **kwargs) -> DPTensorFastGradientAdaptiveClipping:
+    def __call__(
+        self, *args, shape=None, **kwargs
+    ) -> DPTensorFastGradientAdaptiveClipping:
         """
         Redefining the forward function to compute per-sample loss and wrap it in DPTensorFastGradientAdaptiveClipping
         """
 
-        loss_per_sample = self.criterion(
-            *args,
-            **kwargs,
-        )
+        # The parent call runs the criterion with reduction="none" and applies
+        # the optional ``shape`` handling for sequence losses. Calling the
+        # criterion directly would return the batch-reduced loss, and the
+        # clipping coefficients could then no longer be applied per sample.
+        loss_per_sample = super().__call__(*args, shape=shape, **kwargs).loss_per_sample
         return DPTensorFastGradientAdaptiveClipping(
             self.module,
             self.optimizer,
