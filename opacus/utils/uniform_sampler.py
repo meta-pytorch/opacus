@@ -79,6 +79,9 @@ class DistributedUniformWithReplacementSampler(Sampler):
            with probability `sample_rate`
         4. Each replica outputs the selected samples, which form a local batch
 
+    A local batch can be empty. It is still emitted, so every replica produces
+    the same number of batches per epoch.
+
     The sum of the lengths of the local batches follows a Poisson distribution.
     In particular, the expected length of each local batch is:
     `sample_rate * total_size / num_replicas`
@@ -154,8 +157,11 @@ class DistributedUniformWithReplacementSampler(Sampler):
                 < self.sample_rate
             )
             selected_examples = mask.nonzero(as_tuple=False).reshape(-1)
-            if len(selected_examples) > 0:
-                yield indices[selected_examples]
+            # An empty selection is a valid Poisson sample and is yielded like
+            # any other batch. Skipping it would give replicas a different
+            # number of steps and would bias the sampling towards non-empty
+            # batches, which the privacy accounting does not assume.
+            yield indices[selected_examples]
 
     def __len__(self) -> int:
         """
