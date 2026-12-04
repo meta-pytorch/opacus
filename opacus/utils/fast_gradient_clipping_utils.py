@@ -41,7 +41,9 @@ class DPTensorFastGradientClipping:
         Args:
             module: the (GradSample) module to train or hooks handling object
             optimizer: the optimizer used to train the module
-            loss_per_sample: loss on each sample in the mini-batch of size [batch_size, 1]
+            loss_per_sample: loss on each sample in the mini-batch, with the batch
+                dimension first. Any further dimensions, as in [batch_size, 1],
+                are reduced according to ``loss_reduction`` in ``backward()``.
         """
         self.module = module
         self.optimizer = optimizer
@@ -181,10 +183,12 @@ class DPTensorFastGradientClipping:
         Repurposes loss.backward() to perform two backward passes, as well as the loss rescaling and hook operations in between
         """
 
+        loss_per_sample = self._reduce_non_batch_dims()
+
         if self.loss_reduction == "mean":
-            reduced_loss = torch.mean(self.loss_per_sample, dim=0)
+            reduced_loss = torch.mean(loss_per_sample, dim=0)
         elif self.loss_reduction == "sum":
-            reduced_loss = torch.sum(self.loss_per_sample, dim=0)
+            reduced_loss = torch.sum(loss_per_sample, dim=0)
         else:
             raise ValueError(
                 f"loss_reduction = {self.loss_reduction}. Only 'sum' and 'mean' losses are supported"
@@ -192,13 +196,36 @@ class DPTensorFastGradientClipping:
         reduced_loss.backward(retain_graph=True)
         self.optimizer.zero_grad()
         coeff = self.module.get_clipping_coef()
-        second_loss_per_sample = (
-            coeff.to(self.loss_per_sample.device) * self.loss_per_sample
-        )
+        second_loss_per_sample = coeff.to(loss_per_sample.device) * loss_per_sample
         second_loss = torch.sum(second_loss_per_sample)
         self.module.disable_hooks()
         second_loss.backward()
         self.module.enable_hooks()
+
+    def _reduce_non_batch_dims(self) -> torch.Tensor:
+        """
+        Returns the loss with one value per sample, i.e. with shape [batch_size].
+
+        Elementwise criteria such as ``nn.MSELoss(reduction="none")`` return a
+        tensor with the shape of their input, for example [batch_size, 1].
+        The clipping coefficients have shape [batch_size]. Multiplying the two
+        directly broadcasts to [batch_size, batch_size] and every sample ends up
+        scaled by the sum of all coefficients. All dimensions after the batch
+        dimension are therefore reduced first, according to ``loss_reduction``.
+        """
+        loss_per_sample = self.loss_per_sample
+        if loss_per_sample.dim() <= 1:
+            return loss_per_sample
+
+        non_batch_dims = tuple(range(1, loss_per_sample.dim()))
+        if self.loss_reduction == "mean":
+            return torch.mean(loss_per_sample, dim=non_batch_dims)
+        elif self.loss_reduction == "sum":
+            return torch.sum(loss_per_sample, dim=non_batch_dims)
+        else:
+            raise ValueError(
+                f"loss_reduction = {self.loss_reduction}. Only 'sum' and 'mean' losses are supported"
+            )
 
 
 class DPLossFastGradientClipping:

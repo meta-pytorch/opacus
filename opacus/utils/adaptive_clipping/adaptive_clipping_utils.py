@@ -56,7 +56,9 @@ class DPTensorFastGradientAdaptiveClipping(DPTensorFastGradientClipping):
         Args:
             module: the (GradSample) module to train or hooks handling object
             optimizer: the optimizer used to train the module
-            loss_per_sample: loss on each sample in the mini-batch of size [batch_size, 1]
+            loss_per_sample: loss on each sample in the mini-batch, with the batch
+                dimension first. Any further dimensions, as in [batch_size, 1],
+                are reduced according to ``loss_reduction`` in ``backward()``.
             target_unclipped_quantile: target quantile for unclipped gradients, between 0 and 1
             min_clipbound: minimum clipping norm allowed
             max_clipbound: maximum clipping norm allowed
@@ -80,10 +82,12 @@ class DPTensorFastGradientAdaptiveClipping(DPTensorFastGradientClipping):
         In addition, the clipping norm is updated between the two backward passes according to a quantile of the per-sample gradient norms.
         """
 
+        loss_per_sample = self._reduce_non_batch_dims()
+
         if self.loss_reduction == "mean":
-            reduced_loss = torch.mean(self.loss_per_sample, dim=0)
+            reduced_loss = torch.mean(loss_per_sample, dim=0)
         elif self.loss_reduction == "sum":
-            reduced_loss = torch.sum(self.loss_per_sample, dim=0)
+            reduced_loss = torch.sum(loss_per_sample, dim=0)
         else:
             raise ValueError(
                 f"loss_reduction = {self.loss_reduction}. Only 'sum' and 'mean' losses are supported"
@@ -114,7 +118,7 @@ class DPTensorFastGradientAdaptiveClipping(DPTensorFastGradientClipping):
             self.module.max_grad_norm / per_sample_norms,
         )  # per-sample coeff, shape = [batch_size]
 
-        second_loss_per_sample = coeff * self.loss_per_sample
+        second_loss_per_sample = coeff * loss_per_sample
         second_loss = torch.sum(second_loss_per_sample)
         self.module.disable_hooks()
         second_loss.backward()
