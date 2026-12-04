@@ -25,6 +25,9 @@ import torch.nn.functional as F
 from hypothesis import given, settings
 from opacus.grad_sample import GradSampleModule, GradSampleModuleFastGradientClipping
 from opacus.optimizers import DPOptimizer, DPOptimizerFastGradientClipping
+from opacus.utils.adaptive_clipping.adaptive_clipping_utils import (
+    DPTensorFastGradientAdaptiveClipping,
+)
 from opacus.utils.fast_gradient_clipping_utils import (
     DPLossFastGradientClipping,
     DPTensorFastGradientClipping,
@@ -166,7 +169,7 @@ class GradSampleModuleFastGradientClippingTest(GradSampleModuleTest):
             loss_reduction="mean",
         )
 
-        (input_data, target_data) = list(self.dl)[0]
+        input_data, target_data = list(self.dl)[0]
         optimizer_normal.zero_grad()
         output_normal = self.model_normal(input_data)
         loss_normal = self.criterion(output_normal, target_data)
@@ -248,7 +251,7 @@ class GradSampleModuleFastGradientClippingTest(GradSampleModuleTest):
             self.grad_sample_module, optimizer_gc, copy.deepcopy(self.criterion)
         )
 
-        (input_data, target_data) = list(self.dl)[0]
+        input_data, target_data = list(self.dl)[0]
         optimizer_normal.zero_grad()
         output_normal = self.model_normal(input_data)
         loss_normal = torch.mean(self.criterion(output_normal, target_data), dim=0)
@@ -403,7 +406,9 @@ class GradSampleModuleFastGradientClippingEmbeddingLayerTest(unittest.TestCase):
         loss_normal.backward()
         optimizer_normal.step()
 
-        all_grads_normal = [param.summed_grad for param in model_normal.parameters()]
+        # Both optimizers divide the summed gradient by the batch size in step(),
+        # so the comparison is between the two ``grad`` values.
+        all_grads_normal = [param.grad for param in model_normal.parameters()]
         flat_grads_normal = torch.cat([p.flatten() for p in all_grads_normal])
 
         optimizer_gc.zero_grad()
@@ -599,3 +604,147 @@ class DPTensorArithmeticTest(unittest.TestCase):
             self.module, self.optimizer, self.loss_per_sample, loss_reduction="sum"
         )
         self.assertAlmostEqual(dp_sum.item(), 6.0)
+
+
+class DPTensorLossShapeTest(unittest.TestCase):
+    """
+    Elementwise criteria such as nn.MSELoss(reduction="none") return a loss with
+    the shape of the model output, for example [batch_size, 1]. The clipped
+    gradient must not depend on these extra dimensions.
+    """
+
+    BATCH_SIZE = 16
+    IN_FEATURES = 8
+    MAX_GRAD_NORM = 1.0
+
+    def _data(self, out_features):
+        torch.manual_seed(1)
+        x = torch.randn(self.BATCH_SIZE, self.IN_FEATURES)
+        y = torch.randn(self.BATCH_SIZE, out_features)
+        # one record with a large gradient, so that clipping is active
+        x[0] = 10 * torch.randn(self.IN_FEATURES)
+        y[0] = 100.0
+        return x, y
+
+    def _linear(self, out_features):
+        torch.manual_seed(0)
+        return nn.Linear(self.IN_FEATURES, out_features)
+
+    def _flat_grad(self, module):
+        return torch.cat([p.grad.flatten() for p in module.parameters()])
+
+    def _hooks_grad(self, loss_reduction, out_features=1):
+        x, y = self._data(out_features)
+        module = GradSampleModule(
+            self._linear(out_features), loss_reduction=loss_reduction
+        )
+        optimizer = DPOptimizer(
+            torch.optim.SGD(module.parameters(), lr=1.0),
+            noise_multiplier=0.0,
+            max_grad_norm=self.MAX_GRAD_NORM,
+            expected_batch_size=self.BATCH_SIZE,
+            loss_reduction=loss_reduction,
+        )
+        optimizer.zero_grad()
+        nn.MSELoss(reduction=loss_reduction)(module(x), y).backward()
+        optimizer.step()
+        return self._flat_grad(module)
+
+    def _ghost_grad(
+        self, loss_reduction, out_features=1, squeeze=False, adaptive=False
+    ):
+        x, y = self._data(out_features)
+        module = GradSampleModuleFastGradientClipping(
+            self._linear(out_features),
+            max_grad_norm=self.MAX_GRAD_NORM,
+            use_ghost_clipping=True,
+            loss_reduction=loss_reduction,
+        )
+        optimizer = DPOptimizerFastGradientClipping(
+            torch.optim.SGD(module.parameters(), lr=1.0),
+            noise_multiplier=0.0,
+            max_grad_norm=self.MAX_GRAD_NORM,
+            expected_batch_size=self.BATCH_SIZE,
+            loss_reduction=loss_reduction,
+        )
+        output = module(x)
+        if squeeze:
+            output, y = output.squeeze(-1), y.squeeze(-1)
+        loss_per_sample = nn.MSELoss(reduction="none")(output, y)
+
+        if adaptive:
+            # learning rate 0 and min == max keep the clipping bound fixed
+            loss = DPTensorFastGradientAdaptiveClipping(
+                module,
+                optimizer,
+                loss_per_sample,
+                loss_reduction,
+                min_clipbound=self.MAX_GRAD_NORM,
+                max_clipbound=self.MAX_GRAD_NORM,
+                clipbound_learning_rate=0.0,
+                initial_noise_multiplier=0.0,
+            )
+        else:
+            loss = DPTensorFastGradientClipping(
+                module, optimizer, loss_per_sample, loss_reduction
+            )
+        optimizer.zero_grad()
+        loss.backward()
+        optimizer.step()
+        return self._flat_grad(module)
+
+    def _assert_close(self, actual, expected):
+        self.assertTrue(
+            torch.allclose(actual, expected, atol=1e-6, rtol=1e-4),
+            f"{actual} is different from {expected}",
+        )
+
+    def test_trailing_dimension_does_not_change_gradient(self):
+        for adaptive in [False, True]:
+            for loss_reduction in ["mean", "sum"]:
+                with self.subTest(adaptive=adaptive, loss_reduction=loss_reduction):
+                    grad_hooks = self._hooks_grad(loss_reduction)
+                    # loss of shape [batch_size]
+                    grad_flat = self._ghost_grad(
+                        loss_reduction, squeeze=True, adaptive=adaptive
+                    )
+                    # loss of shape [batch_size, 1]
+                    grad_trailing = self._ghost_grad(
+                        loss_reduction, squeeze=False, adaptive=adaptive
+                    )
+
+                    self._assert_close(grad_flat, grad_hooks)
+                    self._assert_close(grad_trailing, grad_hooks)
+
+    def test_multi_output_loss(self):
+        out_features = 3
+        for adaptive in [False, True]:
+            for loss_reduction in ["mean", "sum"]:
+                with self.subTest(adaptive=adaptive, loss_reduction=loss_reduction):
+                    grad_hooks = self._hooks_grad(loss_reduction, out_features)
+                    # loss of shape [batch_size, 3]
+                    grad_ghost = self._ghost_grad(
+                        loss_reduction, out_features, adaptive=adaptive
+                    )
+
+                    self._assert_close(grad_ghost, grad_hooks)
+
+    def test_reduce_non_batch_dims(self):
+        loss_per_sample = torch.arange(24, dtype=torch.float32).reshape(4, 3, 2)
+        for loss_reduction, expected in [
+            ("mean", loss_per_sample.mean(dim=(1, 2))),
+            ("sum", loss_per_sample.sum(dim=(1, 2))),
+        ]:
+            with self.subTest(loss_reduction=loss_reduction):
+                dp_tensor = DPTensorFastGradientClipping(
+                    MagicMock(), MagicMock(), loss_per_sample, loss_reduction
+                )
+                reduced = dp_tensor._reduce_non_batch_dims()
+                self.assertEqual(reduced.shape, (4,))
+                self.assertTrue(torch.allclose(reduced, expected))
+
+                # a loss that already has one value per sample is left as is
+                flat = DPTensorFastGradientClipping(
+                    MagicMock(), MagicMock(), expected, loss_reduction
+                )
+                self.assertIs(flat._reduce_non_batch_dims(), expected)
