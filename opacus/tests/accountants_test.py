@@ -116,6 +116,33 @@ class AccountingTest(unittest.TestCase):
         self.assertLess(6.59, epsilon)
         self.assertLess(epsilon, 6.6)
 
+    def test_gdp_rejected_step_preserves_history(self) -> None:
+        noise_multiplier = 1.5
+        sample_rate = 0.04
+
+        for changed_noise, changed_rate in (
+            (2.0, sample_rate),
+            (noise_multiplier, 0.08),
+        ):
+            with self.subTest(noise_multiplier=changed_noise, sample_rate=changed_rate):
+                accountant = GaussianAccountant()
+                accountant.step(
+                    noise_multiplier=noise_multiplier, sample_rate=sample_rate
+                )
+                epsilon = accountant.get_epsilon(delta=1e-5)
+
+                with self.assertRaisesRegex(ValueError, "have to stay constant"):
+                    accountant.step(
+                        noise_multiplier=changed_noise, sample_rate=changed_rate
+                    )
+
+                self.assertEqual(len(accountant), 1)
+                self.assertEqual(accountant.get_epsilon(delta=1e-5), epsilon)
+                accountant.step(
+                    noise_multiplier=noise_multiplier, sample_rate=sample_rate
+                )
+                self.assertEqual(len(accountant), 2)
+
     def test_prv_accountant(self) -> None:
         noise_multiplier = 1.5
         sample_rate = 0.04
