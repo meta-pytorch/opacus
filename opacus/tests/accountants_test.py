@@ -30,7 +30,6 @@ from opacus.accountants.utils import get_noise_multiplier
 
 
 class AccountantRegistryTest(unittest.TestCase):
-
     class DummyAccountant(IAccountant):
         def __init__(self):
             pass
@@ -256,6 +255,185 @@ class AccountingTest(unittest.TestCase):
         )
 
         self.assertAlmostEqual(noise_multiplier, 1.3232421875)
+
+    def test_get_noise_multiplier_brentq_rdp_epochs(self) -> None:
+        delta = 1e-5
+        sample_rate = 0.04
+        epsilon = 8
+        epochs = 90
+
+        noise_multiplier = get_noise_multiplier(
+            target_epsilon=epsilon,
+            target_delta=delta,
+            sample_rate=sample_rate,
+            epochs=epochs,
+            accountant="rdp",
+            method="brentq",
+        )
+
+        accountant = create_accountant(mechanism="rdp")
+        accountant.history = [
+            (noise_multiplier, sample_rate, int(epochs / sample_rate))
+        ]
+        actual_epsilon = accountant.get_epsilon(delta=delta)
+        self.assertLess(actual_epsilon, epsilon)
+        self.assertLess(abs(epsilon - actual_epsilon), 1e-3)
+
+    def test_get_noise_multiplier_brentq_rdp_steps(self) -> None:
+        delta = 1e-5
+        sample_rate = 0.04
+        epsilon = 8
+        steps = 2000
+
+        noise_multiplier = get_noise_multiplier(
+            target_epsilon=epsilon,
+            target_delta=delta,
+            sample_rate=sample_rate,
+            steps=steps,
+            accountant="rdp",
+            method="brentq",
+        )
+
+        accountant = create_accountant(mechanism="rdp")
+        accountant.history = [(noise_multiplier, sample_rate, steps)]
+        actual_epsilon = accountant.get_epsilon(delta=delta)
+        self.assertLess(actual_epsilon, epsilon)
+        self.assertLess(abs(epsilon - actual_epsilon), 1e-3)
+
+    def test_get_noise_multiplier_brentq_gdp(self) -> None:
+        delta = 1e-5
+        sample_rate = 0.04
+        epsilon = 8
+        epochs = 90
+
+        noise_multiplier = get_noise_multiplier(
+            target_epsilon=epsilon,
+            target_delta=delta,
+            sample_rate=sample_rate,
+            epochs=epochs,
+            accountant="gdp",
+            method="brentq",
+        )
+
+        accountant = create_accountant(mechanism="gdp")
+        accountant.history = [
+            (noise_multiplier, sample_rate, int(epochs / sample_rate))
+        ]
+        actual_epsilon = accountant.get_epsilon(delta=delta)
+        self.assertLess(actual_epsilon, epsilon)
+        self.assertLess(abs(epsilon - actual_epsilon), 1e-3)
+
+    def test_get_noise_multiplier_brentq_prv_epochs(self) -> None:
+        delta = 1e-5
+        sample_rate = 0.04
+        epsilon = 8
+        epochs = 90
+
+        noise_multiplier = get_noise_multiplier(
+            target_epsilon=epsilon,
+            target_delta=delta,
+            sample_rate=sample_rate,
+            epochs=epochs,
+            accountant="prv",
+            method="brentq",
+        )
+
+        accountant = create_accountant(mechanism="prv")
+        accountant.history = [
+            (noise_multiplier, sample_rate, int(epochs / sample_rate))
+        ]
+        actual_epsilon = accountant.get_epsilon(delta=delta)
+        self.assertLess(actual_epsilon, epsilon)
+        self.assertLess(abs(epsilon - actual_epsilon), 1e-3)
+
+    def test_get_noise_multiplier_brentq_prv_steps(self) -> None:
+        delta = 1e-5
+        sample_rate = 0.04
+        epsilon = 8
+        steps = 2000
+
+        noise_multiplier = get_noise_multiplier(
+            target_epsilon=epsilon,
+            target_delta=delta,
+            sample_rate=sample_rate,
+            steps=steps,
+            accountant="prv",
+            method="brentq",
+        )
+
+        accountant = create_accountant(mechanism="prv")
+        accountant.history = [(noise_multiplier, sample_rate, steps)]
+        actual_epsilon = accountant.get_epsilon(delta=delta)
+        self.assertLess(actual_epsilon, epsilon)
+        self.assertLess(abs(epsilon - actual_epsilon), 1e-3)
+
+    def test_get_noise_multiplier_brentq_low_epsilon_gdp(self) -> None:
+        delta = 1e-5
+        sample_rate = 1.0
+        epsilon = 0.1
+        epochs = 60
+
+        sigma_bisect = get_noise_multiplier(
+            target_epsilon=epsilon,
+            target_delta=delta,
+            sample_rate=sample_rate,
+            epochs=epochs,
+            accountant="gdp",
+            method="bisect",
+        )
+        sigma_brentq = get_noise_multiplier(
+            target_epsilon=epsilon,
+            target_delta=delta,
+            sample_rate=sample_rate,
+            epochs=epochs,
+            accountant="gdp",
+            method="brentq",
+        )
+
+        self.assertLess(sigma_brentq, sigma_bisect)
+
+        accountant = create_accountant(mechanism="gdp")
+        accountant.history = [(sigma_brentq, sample_rate, int(epochs / sample_rate))]
+        actual_epsilon = accountant.get_epsilon(delta=delta)
+        self.assertLess(actual_epsilon, epsilon)
+
+    def test_get_noise_multiplier_invalid_method(self) -> None:
+        with self.assertRaises(ValueError):
+            get_noise_multiplier(
+                target_epsilon=8,
+                target_delta=1e-5,
+                sample_rate=0.04,
+                epochs=90,
+                method="unknown",
+            )
+
+    @given(
+        epsilon=st.floats(1.0, 10.0),
+        epochs=st.integers(10, 100),
+        sample_rate=st.sampled_from(
+            [1e-4, 2e-4, 5e-4, 1e-3, 2e-3, 5e-3, 1e-2, 2e-2, 5e-2, 1e-1]
+        ),
+        delta=st.sampled_from([1e-4, 1e-5, 1e-6]),
+    )
+    @settings(deadline=60000)
+    def test_get_noise_multiplier_brentq_overshoot(
+        self, epsilon, epochs, sample_rate, delta
+    ):
+        noise_multiplier = get_noise_multiplier(
+            target_epsilon=epsilon,
+            target_delta=delta,
+            sample_rate=sample_rate,
+            epochs=epochs,
+            method="brentq",
+        )
+
+        accountant = create_accountant(mechanism="rdp")
+        accountant.history = [
+            (noise_multiplier, sample_rate, int(epochs / sample_rate))
+        ]
+
+        actual_epsilon = accountant.get_epsilon(delta=delta)
+        self.assertLess(actual_epsilon, epsilon)
 
     def test_accountant_state_dict(self) -> None:
         noise_multiplier = 1.5
