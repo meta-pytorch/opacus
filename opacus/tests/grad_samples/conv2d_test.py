@@ -39,6 +39,7 @@ class Conv2d_test(GradSampleHooks_test):
         padding=st.sampled_from([0, 2, "same", "valid"]),
         dilation=st.integers(1, 3),
         groups=st.integers(1, 16),
+        padding_mode=st.sampled_from(["zeros", "reflect", "replicate", "circular"]),
     )
     @settings(deadline=60000)
     def test_conv2d(
@@ -53,6 +54,7 @@ class Conv2d_test(GradSampleHooks_test):
         padding: int,
         dilation: int,
         groups: int,
+        padding_mode: str,
     ):
         if padding == "same" and stride != 1:
             return
@@ -71,6 +73,7 @@ class Conv2d_test(GradSampleHooks_test):
             padding=padding,
             dilation=dilation,
             groups=groups,
+            padding_mode=padding_mode,
         )
         is_ew_compatible = (
             padding != "same" and N > 0
@@ -86,7 +89,7 @@ class Conv2d_test(GradSampleHooks_test):
             ew_compatible=is_ew_compatible,
         )
 
-        if padding != "same" and N > 0:
+        if padding != "same" and padding_mode == "zeros" and N > 0:
             # Test 'convolution as a backward' GSM
             # 'convolution as a backward' doesn't support padding=same
             conv2d_gsm = GradSampleModule.GRAD_SAMPLERS[nn.Conv2d]

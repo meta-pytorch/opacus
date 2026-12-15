@@ -34,6 +34,7 @@ class Conv1d_test(GradSampleHooks_test):
         padding=st.sampled_from([0, 1, 2, "same", "valid"]),
         dilation=st.integers(1, 2),
         groups=st.integers(1, 12),
+        padding_mode=st.sampled_from(["zeros", "reflect", "replicate", "circular"]),
     )
     @settings(deadline=60000)
     def test_conv1d(
@@ -47,6 +48,7 @@ class Conv1d_test(GradSampleHooks_test):
         padding: int,
         dilation: int,
         groups: int,
+        padding_mode: str,
     ):
         if padding == "same" and stride != 1:
             return
@@ -65,6 +67,7 @@ class Conv1d_test(GradSampleHooks_test):
             padding=padding,
             dilation=dilation,
             groups=groups,
+            padding_mode=padding_mode,
         )
         self.run_test(
             x, conv, batch_first=True, atol=10e-5, rtol=10e-4, ew_compatible=N > 0
