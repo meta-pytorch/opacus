@@ -36,6 +36,7 @@ class Conv3d_test(GradSampleHooks_test):
         padding=st.sampled_from([0, 2, (1, 2, 3), "same", "valid"]),
         dilation=st.sampled_from([1, (1, 2, 2)]),
         groups=st.integers(1, 16),
+        padding_mode=st.sampled_from(["zeros", "reflect", "replicate", "circular"]),
     )
     @settings(deadline=60000)
     def test_conv3d(
@@ -51,6 +52,7 @@ class Conv3d_test(GradSampleHooks_test):
         padding: Union[int, Tuple[int]],
         dilation: int,
         groups: int,
+        padding_mode: str,
     ):
         if padding == "same" and stride != 1:
             return
@@ -68,6 +70,7 @@ class Conv3d_test(GradSampleHooks_test):
             padding=padding,
             dilation=dilation,
             groups=groups,
+            padding_mode=padding_mode,
         )
         is_ew_compatible = (
             dilation == 1 and padding != "same" and N > 0
