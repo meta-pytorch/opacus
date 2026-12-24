@@ -313,6 +313,16 @@ class DPOptimizer(Optimizer):
         """
         self._step_skip_queue.append(do_skip)
 
+    def _discard_pending_batch(self, *, force: bool = False) -> None:
+        """Discard unused skip signals and gradients from an unfinished batch."""
+        if force or self._step_skip_queue or self._is_last_step_skipped:
+            self._reset_batch()
+
+    def _reset_batch(self) -> None:
+        self._step_skip_queue.clear()
+        self._is_last_step_skipped = False
+        self.zero_grad(set_to_none=True)
+
     def _check_skip_next_step(self, pop_next=True):
         """
         Checks if next step should be skipped by the optimizer.

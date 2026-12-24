@@ -52,6 +52,7 @@ class BatchSplittingSampler(Sampler[List[int]]):
         self.optimizer = optimizer
 
     def __iter__(self):
+        self.optimizer._discard_pending_batch()
         for batch_idxs in self.sampler:
             if len(batch_idxs) == 0:
                 self.optimizer.signal_skip_step(do_skip=False)
@@ -142,6 +143,11 @@ class BatchMemoryManager:
     If the batch was the last one of the current logical batch, then
     ``optimizer.step()`` and ``optimizer.zero_grad()`` will behave normally.
 
+    Call ``optimizer.step()`` once for each physical batch before requesting the
+    next one. Use only one iterator at a time. Leaving the context or restarting
+    iteration discards unfinished batches and unused skip signals. If prefetched
+    batches remain, this also clears ``p.grad`` from the last completed step.
+
     Example:
         >>> # Assuming you've initialized your objects and passed them to PrivacyEngine.
         >>> # For this example we assume data_loader is initialized with batch_size=4
@@ -180,4 +186,5 @@ class BatchMemoryManager:
         )
 
     def __exit__(self, type, value, traceback):
-        pass
+        # A failed step may already have consumed its skip signal.
+        self.optimizer._discard_pending_batch(force=type is not None)

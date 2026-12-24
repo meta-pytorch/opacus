@@ -130,6 +130,14 @@ class DistributedPerLayerOptimizer(DPOptimizer):
     def add_noise(self):
         raise NotImplementedError("Noise is added per layer in DPDDP Per Layer.")
 
+    def _reset_accumulated_iterations(self) -> None:
+        for p in self.params:
+            p.accumulated_iterations = 0
+
+    def _reset_batch(self) -> None:
+        super()._reset_batch()
+        self._reset_accumulated_iterations()
+
     def pre_step(
         self, closure: Optional[Callable[[], float]] = None
     ) -> Optional[float]:
@@ -140,9 +148,7 @@ class DistributedPerLayerOptimizer(DPOptimizer):
         if self.step_hook:
             self.step_hook(self)
 
-        for p in self.params:
-            p.accumulated_iterations = 0
-
+        self._reset_accumulated_iterations()
         self._is_last_step_skipped = False
         return True
 
