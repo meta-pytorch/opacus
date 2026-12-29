@@ -17,11 +17,40 @@ import hypothesis.strategies as st
 import torch
 import torch.nn as nn
 from hypothesis import given, settings
+from opacus.grad_sample.embedding import (
+    compute_embedding_grad_sample,
+    compute_embedding_norm_sample,
+)
 
 from .common import GradSampleHooks_test
 
 
 class Embedding_test(GradSampleHooks_test):
+    def test_padding_idx(self) -> None:
+        for padding_idx in (0, 2, -1):
+            layer = nn.Embedding(5, 2, padding_idx=padding_idx)
+            pad = layer.padding_idx
+            ids = torch.tensor([[pad, 1, pad, 1], [pad] * 4, [1, 3, 3, 1]])
+            # Give padding positions nonzero upstream gradients, even when
+            # the padding vector itself is zero.
+            backprops = torch.arange(1, 25, dtype=torch.float32).reshape(3, 4, 2)
+            expected = torch.stack(
+                [
+                    torch.autograd.grad(layer(row), layer.weight, grad)[0]
+                    for row, grad in zip(ids, backprops)
+                ]
+            )
+            with self.subTest(padding_idx=padding_idx, mode="hooks"):
+                samples = compute_embedding_grad_sample(layer, [ids], backprops)
+                torch.testing.assert_close(samples[layer.weight], expected)
+            # Moving the batch axis first can leave the token IDs non-contiguous.
+            for tokens in (ids, ids.t().contiguous().t()):
+                with self.subTest(padding_idx=padding_idx, stride=tokens.stride()):
+                    norms = compute_embedding_norm_sample(layer, [tokens], backprops)
+                    torch.testing.assert_close(
+                        norms[layer.weight], expected.flatten(1).norm(dim=1)
+                    )
+
     @given(
         N=st.integers(0, 4),
         T=st.integers(1, 5),
