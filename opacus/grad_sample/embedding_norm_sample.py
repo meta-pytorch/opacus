@@ -18,6 +18,7 @@
 Based on the algorithm from the paper:
 https://proceedings.neurips.cc/paper_files/paper/2023/file/a45d344b28179c8da7646bc38ff50ad8-Paper-Conference.pdf.
 """
+
 from typing import Dict, List
 
 import torch
@@ -120,7 +121,7 @@ def compute_embedding_norm_sample(
     )
 
     # Pair the input IDs with the row indices
-    flattened_indices = input_ids.view(-1, 1)
+    flattened_indices = input_ids.reshape(-1, 1)
     paired_indices = torch.cat([row_indices, flattened_indices], dim=1).to(device)
 
     # Get unique paired indices and new index positions for aggregation
@@ -140,6 +141,9 @@ def compute_embedding_norm_sample(
         0, new_index_positions.to(device), grad_values
     )
     sqr_gradient_sum = torch.sum(summed_gradients**2, dim=1)
+    if layer.padding_idx is not None:
+        unique_token_ids = unique_paired_indices[:, 1]
+        sqr_gradient_sum.masked_fill_(unique_token_ids == layer.padding_idx, 0)
 
     # Scatter add the squared sums back to their respective rows
     result = torch.zeros(nrows, device=device, dtype=grad_values.dtype)

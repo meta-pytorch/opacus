@@ -60,6 +60,8 @@ def compute_embedding_grad_sample(
             1, index, backprops.reshape(batch_size, -1, layer.embedding_dim)
         )
         torch.backends.cudnn.deterministic = saved
+        if layer.padding_idx is not None:
+            grad_sample[:, layer.padding_idx, :].zero_()
         ret[layer.weight] = grad_sample
     return ret
 
