@@ -13,12 +13,14 @@
 # limitations under the License.
 
 import unittest
+from unittest.mock import patch
 
 import torch
 import torch.nn as nn
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
-from opacus import PrivacyEngine
+from opacus import GradSampleModule, PrivacyEngine
+from opacus.optimizers.ddp_perlayeroptimizer import DistributedPerLayerOptimizer
 from opacus.utils.batch_memory_manager import BatchMemoryManager
 from torch.utils.data import DataLoader, TensorDataset
 
@@ -236,3 +238,135 @@ class BatchMemoryManagerTestWithExpandedWeights(BatchMemoryManagerTest):
 
 class BatchMemoryManagerTestWithFunctorch(BatchMemoryManagerTest):
     GSM_MODE = "functorch"
+
+
+class BatchMemoryManagerEarlyExitTest(unittest.TestCase):
+    def _init_training(self, *, num_workers: int = 0) -> None:
+        self.engine = PrivacyEngine()
+        model = nn.Linear(4, 1, bias=False)
+        self.weight = model.weight
+        loader = DataLoader(
+            TensorDataset(100 * torch.eye(4)), batch_size=4, num_workers=num_workers
+        )
+        private = self.engine.make_private(
+            module=model,
+            optimizer=torch.optim.SGD(model.parameters(), lr=0.1),
+            data_loader=loader,
+            noise_multiplier=0.0,
+            max_grad_norm=1.0,
+            loss_reduction="sum",
+        )
+        assert len(private) == 3
+        module, self.optimizer, loader = private
+        assert isinstance(module, nn.Module)
+        self.model = module
+        self.manager = BatchMemoryManager(
+            data_loader=loader, max_physical_batch_size=2, optimizer=self.optimizer
+        )
+
+    def _step(self, x: torch.Tensor) -> None:
+        self.optimizer.zero_grad()
+        self.model(x).sum().backward()
+        self.optimizer.step()
+
+    def _assert_batch_discarded(self) -> None:
+        self.assertEqual(self.optimizer._step_skip_queue, [])
+        self.assertFalse(self.optimizer._is_last_step_skipped)
+        self.assertIsNone(getattr(self.weight, "summed_grad"))
+        self.assertIsNone(getattr(self.weight, "grad_sample"))
+        self.assertIsNone(self.weight.grad)
+
+    def test_restart_after_skipped_step(self) -> None:
+        self._init_training()
+        with self.manager as loader:
+            for (x,) in loader:
+                self._step(x)
+                self.optimizer.zero_grad()
+                break
+
+            self.assertEqual(len(self.engine.accountant), 0)
+            for (x,) in loader:
+                self._step(x)
+
+        # Each coordinate is one sample's contribution to the noisy sum.
+        torch.testing.assert_close(self.weight.grad, torch.ones_like(self.weight))
+        self.assertEqual(len(self.engine.accountant), 1)
+
+    def test_exit_before_step(self) -> None:
+        self._init_training()
+        with self.manager as loader:
+            for (x,) in loader:
+                self.model(x).sum().backward()
+                break
+
+        self._assert_batch_discarded()
+
+    def test_distributed_per_layer_exit_before_step(self) -> None:
+        model = GradSampleModule(nn.Linear(1, 1, bias=False))
+        with patch("torch.distributed.get_rank", return_value=0), patch(
+            "torch.distributed.get_world_size", return_value=1
+        ):
+            optimizer = DistributedPerLayerOptimizer(
+                torch.optim.SGD(model.parameters(), lr=0.1),
+                noise_multiplier=0.0,
+                max_grad_norm=[1.0],
+                expected_batch_size=1,
+            )
+        accountant = PrivacyEngine().accountant
+        optimizer.attach_step_hook(accountant.get_optimizer_hook_fn(sample_rate=0.5))
+        with BatchMemoryManager(
+            data_loader=DataLoader(TensorDataset(torch.ones(2, 1))),
+            max_physical_batch_size=1,
+            optimizer=optimizer,
+        ) as loader:
+            for (x,) in loader:
+                model(x).mean().backward()
+                self.assertEqual(optimizer.accumulated_iterations, 1)
+                break
+
+            for (x,) in loader:
+                self.assertEqual(optimizer.accumulated_iterations, 0)
+                optimizer.zero_grad()
+                model(x).mean().backward()
+                optimizer.step()
+                break
+
+        self.assertEqual(accountant.history, [(0.0, 0.5, 1)])
+
+    def test_exception_after_skipped_step(self) -> None:
+        self._init_training()
+        with self.assertRaisesRegex(RuntimeError, "interrupted"):
+            with self.manager as loader:
+                for (x,) in loader:
+                    self._step(x)
+                    raise RuntimeError("interrupted")
+
+        self._assert_batch_discarded()
+        self.assertEqual(len(self.engine.accountant), 0)
+
+    def test_exception_after_accounting(self) -> None:
+        self._init_training()
+        with patch.object(
+            self.optimizer.original_optimizer, "step", side_effect=RuntimeError
+        ):
+            with self.assertRaises(RuntimeError), self.manager as loader:
+                for (x,) in loader:
+                    self._step(x)
+
+        self.assertEqual(len(self.engine.accountant), 1)
+        self._assert_batch_discarded()
+
+    def test_exit_with_prefetch(self) -> None:
+        self._init_training(num_workers=1)
+        with self.manager as loader:
+            for (x,) in loader:
+                self._step(x)
+                break
+
+        self._assert_batch_discarded()
+        with self.manager as loader:
+            for (x,) in loader:
+                self._step(x)
+
+        torch.testing.assert_close(self.weight.grad, torch.ones_like(self.weight))
+        self.assertEqual(len(self.engine.accountant), 1)
